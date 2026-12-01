@@ -26,6 +26,9 @@ import sys
 
 # The disassemblers this report knows how to read. --objdump must name one of
 # them; it is looked up on PATH, never taken as a path or a command line.
+# What a resolved ELF path may look like on the objdump command line: absolute
+# (so never an option) and made of ordinary path characters only.
+ELF_ARG = re.compile(r"/[\w ./+@-]*")
 OBJDUMPS = ("xtensa-esp32s3-elf-objdump", "xtensa-esp-elf-objdump", "llvm-objdump")
 
 FUNC = re.compile(r"^([0-9a-f]+) <(.*)>:$")
@@ -62,13 +65,22 @@ def find_objdump(name):
     return found
 
 
+def elf_arg(elf):
+    """The ELF path as a safe objdump argument: resolved under the working
+    directory, absolute, and free of shell or option syntax."""
+    path = confine(elf, os.getcwd())
+    if not ELF_ARG.fullmatch(path):
+        raise ValueError("unsupported characters in ELF path %r" % path)
+    return path
+
+
 def parse(elf, objdump, disasm=None):
     if disasm:
         with open(confine(disasm, os.getcwd()), encoding="utf-8") as f:
             out = f.read()
     else:
         cmd = [find_objdump(objdump), "-d", "--no-show-raw-insn", "-C", "--",
-               confine(elf, os.getcwd())]
+               elf_arg(elf)]
         out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     names, frames, refs = {}, {}, {}
     cur = None
