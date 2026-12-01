@@ -18,9 +18,15 @@ Usage: stack-report.py ELF [--root SUBSTRING ...] [--chain N] [--frames N] [--di
 """
 
 import argparse
+import os
 import re
+import shutil
 import subprocess
 import sys
+
+# The disassemblers this report knows how to read. --objdump must name one of
+# them; it is looked up on PATH, never taken as a path or a command line.
+OBJDUMPS = ("xtensa-esp32s3-elf-objdump", "xtensa-esp-elf-objdump", "llvm-objdump")
 
 FUNC = re.compile(r"^([0-9a-f]+) <(.*)>:$")
 ENTRY = re.compile(r"\bentry\ta1, (0x[0-9a-f]+|\d+)")
@@ -33,13 +39,37 @@ def is_poll(name):
     return name.startswith("<embassy_executor::raw::TaskStorage<") and name.endswith(">::poll")
 
 
+def confine(user_path, base):
+    """Resolve user_path against the directory base and refuse anything that
+    escapes it (through '..', an absolute path or a symlink). The result is
+    absolute, so it can never be mistaken for an option."""
+    root = os.path.realpath(base)
+    prefix = root if root.endswith(os.sep) else root + os.sep
+    resolved = os.path.realpath(os.path.join(root, user_path))
+    if not resolved.startswith(prefix):
+        raise ValueError("%s resolves outside %s" % (user_path, root))
+    return resolved
+
+
+def find_objdump(name):
+    """The absolute path of an allowed disassembler found on PATH."""
+    if name not in OBJDUMPS:
+        raise ValueError("unsupported objdump %r (expected one of: %s)"
+                         % (name, ", ".join(OBJDUMPS)))
+    found = shutil.which(name)
+    if found is None:
+        raise ValueError("%s not found on PATH" % name)
+    return found
+
+
 def parse(elf, objdump, disasm=None):
     if disasm:
-        with open(disasm, encoding="utf-8") as f:
+        with open(confine(disasm, os.getcwd()), encoding="utf-8") as f:
             out = f.read()
     else:
-        out = subprocess.run([objdump, "-d", "--no-show-raw-insn", "-C", elf],
-                             check=True, capture_output=True, text=True).stdout
+        cmd = [find_objdump(objdump), "-d", "--no-show-raw-insn", "-C", "--",
+               confine(elf, os.getcwd())]
+        out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
     names, frames, refs = {}, {}, {}
     cur = None
     state = 0
@@ -102,17 +132,21 @@ def deepest(root, frames, refs, memo, stack, cycles):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("elf")
-    ap.add_argument("--objdump", default="xtensa-esp32s3-elf-objdump")
+    ap.add_argument("elf", help="firmware ELF (under the working directory)")
+    ap.add_argument("--objdump", default=OBJDUMPS[0],
+                    help="disassembler on PATH, one of: %s" % ", ".join(OBJDUMPS))
     ap.add_argument("--disasm", help="read this saved `objdump -d --no-show-raw-insn -C` "
-                    "output instead of running objdump on ELF")
+                    "output (under the working directory) instead of running objdump on ELF")
     ap.add_argument("--root", action="append", default=[],
                     help="extra root: substring of a function name")
     ap.add_argument("--chain", type=int, default=8, help="chain entries shown per root")
     ap.add_argument("--frames", type=int, default=0, help="also list the N largest frames")
     args = ap.parse_args()
 
-    names, frames, refs = parse(args.elf, args.objdump, args.disasm)
+    try:
+        names, frames, refs = parse(args.elf, args.objdump, args.disasm)
+    except ValueError as e:
+        ap.error(str(e))
     roots = [a for a, n in names.items() if is_poll(n)]
     for sub in args.root:
         roots += [a for a, n in names.items() if sub in n and a not in roots]

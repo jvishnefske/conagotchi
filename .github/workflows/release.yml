@@ -56,7 +56,7 @@ jobs:
 
       - name: Install espflash 4.6.0
         run: |
-          curl -sSfL -o espflash.zip \
+          curl --proto '=https' --tlsv1.2 -sSfL -o espflash.zip \
             https://github.com/esp-rs/espflash/releases/download/v4.6.0/espflash-x86_64-unknown-linux-gnu.zip
           unzip -o espflash.zip -d "$HOME/.cargo/bin"
           chmod +x "$HOME/.cargo/bin/espflash"

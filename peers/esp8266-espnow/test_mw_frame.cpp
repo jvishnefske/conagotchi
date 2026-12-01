@@ -58,7 +58,9 @@ static void golden_frames_match_rust() {
     CHECK(n == static_cast<int>(g.frame_len));
     CHECK(n > 0 && std::memcmp(out, g.frame, g.frame_len) == 0);
     mw::Frame f{};
-    CHECK(mw::decode(g.frame, g.frame_len, &f) == mw::kOk);
+    const bool decoded = mw::decode(g.frame, g.frame_len, &f) == mw::kOk;
+    CHECK(decoded);
+    if (!decoded) continue;  // f.key and f.payload are only set on success
     CHECK(f.seq == g.seq);
     CHECK(f.key_len == key_len && std::memcmp(f.key, g.key, key_len) == 0);
     CHECK(f.payload_len == g.payload_len);
