@@ -180,12 +180,14 @@ fn step(me: &mut Badge, other: &mut Badge, t: u64, ble: bool, wire: bool) {
             Effect::Beacon(ad) => me.adv = Some(ad),
             Effect::LinkSend(frame) if wire => {
                 for byte in frame {
-                    if let Some(payload) = other.link.push(byte) {
+                    let mut next = other.link.push(byte);
+                    while let Some(payload) = next {
                         other.apply(Input::RadioPacket {
                             via: Via::Link,
                             rssi: 0,
                             payload,
                         });
+                        next = other.link.poll();
                     }
                 }
             }
