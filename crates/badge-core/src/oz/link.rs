@@ -8,7 +8,10 @@
 //! [`encode`] builds a frame; [`Decoder`] consumes received bytes one at a
 //! time and resynchronises after garbage the way stock `_scan_frames` does:
 //! a length over 48 or a bad checksum skips one byte past the frame start
-//! and searches for the next `"OZ"` in what was already received.
+//! and searches for the next `"OZ"` in what was already received. That
+//! search can uncover more than one whole frame at once (a bad frame whose
+//! body holds several good ones), so after [`Decoder::push`] returns a
+//! payload, [`Decoder::poll`] returns the rest, as stock does in one scan.
 
 use heapless::Vec;
 
@@ -45,11 +48,15 @@ pub fn encode(payload: &[u8]) -> Result<Vec<u8, MAX_FRAME>, TooLong> {
     Ok(frame)
 }
 
-/// Streaming frame decoder. Feed bytes with [`Decoder::push`].
+/// Streaming frame decoder. Feed bytes with [`Decoder::push`]; whenever it
+/// returns a payload, call [`Decoder::poll`] until it returns `None`.
 ///
-/// Invariant between calls: the buffer is a proper prefix of a possible
-/// frame (starts with `'O'`, then `'Z'`, then a length ≤ 48, and is shorter
-/// than the frame it announces), so it never holds more than 51 bytes.
+/// Invariant: once `push` or `poll` has returned `None`, the buffer is a
+/// proper prefix of a possible frame (starts with `'O'`, then `'Z'`, then a
+/// length ≤ 48, and is shorter than the frame it announces), so it never
+/// holds more than 51 bytes. Every byte left after a payload came from the
+/// same window of at most 52 received bytes, so that bound holds between
+/// any two calls.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Decoder {
     buf: Vec<u8, MAX_FRAME>,
@@ -67,13 +74,20 @@ enum Head {
 
 impl Decoder {
     /// Consumes one received byte; returns a payload when a frame with a
-    /// valid checksum completes.
+    /// valid checksum completes. After a payload, call [`Decoder::poll`] for
+    /// any further frames the resync uncovered.
     pub fn push(&mut self, byte: u8) -> Option<Vec<u8, MAX_PAYLOAD>> {
         if self.buf.push(byte).is_err() {
             // Unreachable by the invariant; recover by starting over.
             self.buf.clear();
             return None;
         }
+        self.poll()
+    }
+
+    /// The next whole frame already received, without consuming a byte:
+    /// `Some` only after a resync left more than one frame in the buffer.
+    pub fn poll(&mut self) -> Option<Vec<u8, MAX_PAYLOAD>> {
         // Each pass either returns or drops one byte: bounded by MAX_FRAME.
         for _ in 0..=MAX_FRAME {
             match self.head() {
@@ -129,11 +143,15 @@ mod tests {
     use std::vec::Vec as StdVec;
 
     fn feed(d: &mut Decoder, bytes: &[u8]) -> StdVec<StdVec<u8>> {
-        bytes
-            .iter()
-            .filter_map(|&b| d.push(b))
-            .map(|p| p.to_vec())
-            .collect()
+        let mut out = StdVec::new();
+        for &b in bytes {
+            let mut next = d.push(b);
+            while let Some(p) = next {
+                out.push(p.to_vec());
+                next = d.poll();
+            }
+        }
+        out
     }
 
     #[test]
@@ -180,6 +198,25 @@ mod tests {
         assert_eq!(feed(&mut d, &outer), [b"ok".to_vec()]);
         // And the decoder is clean afterwards.
         assert_eq!(feed(&mut d, &encode(b"x").expect("fits")), [b"x".to_vec()]);
+    }
+
+    #[test]
+    fn fr25_decoder_returns_every_frame_a_resync_uncovers() {
+        // A bad outer frame holding three good ones (found by fuzzing): the
+        // scan one byte past the outer start finds all three at once, and
+        // none may wait for further bytes.
+        let inner = encode(&[0xEC, 0xFF, 0xFF, 0x68, 0]).expect("fits");
+        let mut body = StdVec::new();
+        for _ in 0..3 {
+            body.extend_from_slice(&inner);
+        }
+        let mut outer = StdVec::from([b'O', b'Z', u8::try_from(body.len()).expect("small")]);
+        outer.extend_from_slice(&body);
+        outer.push(checksum(&outer).wrapping_add(1)); // wrong checksum
+        let mut d = Decoder::default();
+        assert_eq!(feed(&mut d, &outer), std::vec![inner[3..8].to_vec(); 3]);
+        assert_eq!(d, Decoder::default(), "nothing left buffered");
+        assert_eq!(d.poll(), None);
     }
 
     #[test]

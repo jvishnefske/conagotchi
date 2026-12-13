@@ -104,7 +104,9 @@ async fn rx_task(mut rx: UartRx<'static, Async>) {
             }
         };
         for &byte in buf.get(..n).unwrap_or(&[]) {
-            if let Some(payload) = decoder.push(byte) {
+            // A resync can uncover several frames at once: take them all.
+            let mut next = decoder.push(byte);
+            while let Some(payload) = next {
                 let input = Input::RadioPacket { via: Via::Link, rssi: 0, payload };
                 if RADIO_EVENTS.try_send(input).is_err() {
                     let (n, log) = count(&RX_DROPPED);
@@ -112,6 +114,7 @@ async fn rx_task(mut rx: UartRx<'static, Async>) {
                         warn!("link: event queue full, packet dropped ({} so far)", n);
                     }
                 }
+                next = decoder.poll();
             }
         }
     }

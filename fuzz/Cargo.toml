@@ -1,0 +1,55 @@
+[package]
+name = "conagotchi-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: never a member of the root one (built with nightly and
+# libFuzzer instrumentation only).
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+badge-core = { path = "../crates/badge-core" }
+badge-proto = { path = "../crates/badge-proto" }
+badge-sim = { path = "../crates/badge-sim" }
+heapless = "0.9.3"
+
+[[bin]]
+name = "app_inputs"
+path = "fuzz_targets/app_inputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oz_rx"
+path = "fuzz_targets/oz_rx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "streams"
+path = "fuzz_targets/streams.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lfs_image"
+path = "fuzz_targets/lfs_image.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+test = false
+doc = false
+bench = false
