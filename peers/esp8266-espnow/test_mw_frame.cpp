@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <string_view>
 
 #include "mw_frame.h"
 
@@ -25,7 +26,7 @@ static int& failures() {
 
 struct Golden {
   uint8_t seq;
-  const char* key;
+  std::string_view key;
   uint16_t short_id;
   const uint8_t* payload;
   size_t payload_len;
@@ -54,10 +55,10 @@ static const Golden kGolden[] = {
 
 static void golden_frames_match_rust() {
   for (const Golden& g : kGolden) {
-    const size_t key_len = std::strlen(g.key);
-    CHECK(mw::short_id(g.key, key_len) == g.short_id);
+    const size_t key_len = g.key.size();
+    CHECK(mw::short_id(g.key.data(), key_len) == g.short_id);
     uint8_t out[mw::kMaxFrame];
-    const int n = mw::encode(g.seq, g.key, key_len, g.payload, g.payload_len, out, sizeof out);
+    const int n = mw::encode(g.seq, g.key.data(), key_len, g.payload, g.payload_len, out, sizeof out);
     CHECK(n == static_cast<int>(g.frame_len));
     CHECK(n > 0 && std::memcmp(out, g.frame, g.frame_len) == 0);
     mw::Frame f{};
@@ -65,7 +66,7 @@ static void golden_frames_match_rust() {
     CHECK(decoded);
     if (!decoded) continue;  // f.key and f.payload are only set on success
     CHECK(f.seq == g.seq);
-    CHECK(f.key_len == key_len && std::memcmp(f.key, g.key, key_len) == 0);
+    CHECK(f.key_len == key_len && std::memcmp(f.key, g.key.data(), key_len) == 0);
     CHECK(f.payload_len == g.payload_len);
     CHECK(g.payload_len == 0 || std::memcmp(f.payload, g.payload, g.payload_len) == 0);
   }

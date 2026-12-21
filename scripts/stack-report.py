@@ -33,8 +33,38 @@ OBJDUMPS = ("xtensa-esp32s3-elf-objdump", "xtensa-esp-elf-objdump", "llvm-objdum
 
 FUNC = re.compile(r"^([0-9a-f]+) <(.*)>:$")
 ENTRY = re.compile(r"\bentry\ta1, (0x[0-9a-f]+|\d+)")
-L32R = re.compile(r"\bl32r\ta\d+, [0-9a-f]+ <.*> \(([0-9a-f]+)(?: <.*>)?\)$")
+L32R_HEAD = re.compile(r"\bl32r\ta\d+, [0-9a-f]+ <")
+L32R_HEX = re.compile(r"[0-9a-f]+")
 CALL = re.compile(r"\bcall(?:0|4|8|12)\t([0-9a-f]+)")
+
+
+def _l32r_value_at(line, start, end):
+    m = L32R_HEX.match(line, start, end)
+    if not m:
+        return None
+    pos = m.end()
+    if pos == end:
+        return int(m.group(0), 16)
+    if line.startswith(" <", pos) and end - pos >= 3 and line[end - 1] == ">":
+        return int(m.group(0), 16)
+    return None
+
+
+def l32r_literal(line):
+    """Return the literal value from an `l32r` disassembly line, or None."""
+    head = L32R_HEAD.search(line)
+    if not head or not line.endswith(")"):
+        return None
+    end = len(line) - 1
+    search_end = end
+    while True:
+        sep = line.rfind("> (", head.end(), search_end)
+        if sep == -1:
+            return None
+        val = _l32r_value_at(line, sep + 3, end)
+        if val is not None:
+            return val
+        search_end = sep
 
 
 def is_poll(name):
@@ -100,9 +130,9 @@ def prologue_step(line, state, seen, lit, frames, cur):
     if state != 1:
         return state, seen, lit
     seen += 1
-    m = L32R.search(line)
-    if m:
-        lit = int(m.group(1), 16)
+    val = l32r_literal(line)
+    if val is not None:
+        lit = val
     if "movsp\ta1" in line and lit is not None:
         frames[cur] += lit
         return 2, seen, lit
@@ -127,9 +157,11 @@ def parse(elf, objdump, disasm=None):
         if cur is None:
             continue
         state, seen, lit = prologue_step(line, state, seen, lit, frames, cur)
-        for rx in (L32R, CALL):
-            for m in rx.finditer(line):
-                refs[cur].add(int(m.group(1), 16))
+        val = l32r_literal(line)
+        if val is not None:
+            refs[cur].add(val)
+        for m in CALL.finditer(line):
+            refs[cur].add(int(m.group(1), 16))
     # Task poll functions are entered only from the executor (spawning
     # stores their address), so they are roots, never callees.
     polls = {a for a, n in names.items() if is_poll(n)}
