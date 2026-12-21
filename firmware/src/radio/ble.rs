@@ -960,6 +960,31 @@ async fn gatt_event(
     false
 }
 
+/// Refreshes the value a read of `handle` will return from the PROBE block.
+fn refresh_read_value(server: &Server<'_>, handle: u16) {
+    let svc = &server.badge;
+    // A failed set leaves the previous value; the read still succeeds.
+    let _ = if handle == svc.info.handle {
+        let text = gatt::info_string(crate::FIRMWARE, &base_mac(), probe::word(probe_layout::CHI));
+        svc.info.set(
+            server,
+            &Vec::from_slice(text.as_bytes()).unwrap_or_default(),
+        )
+    } else if handle == svc.pet_mode.handle {
+        svc.pet_mode.set(
+            server,
+            &gatt::probe_byte(probe::word(probe_layout::PET_SELECTED)),
+        )
+    } else if handle == svc.led_pattern.handle {
+        svc.led_pattern.set(
+            server,
+            &gatt::probe_byte(probe::word(probe_layout::PATTERN)),
+        )
+    } else {
+        Ok(())
+    };
+}
+
 /// Answers one ATT request: refresh read values, map writes to host messages,
 /// hand RPC fragments to the RPC loop.
 async fn gatt_request(
@@ -972,28 +997,7 @@ async fn gatt_request(
     let mut host_msg = None;
     let reply = match event {
         GattEvent::Read(read) => {
-            let handle = read.handle();
-            // A failed set leaves the previous value; the read still succeeds.
-            let _ = if handle == svc.info.handle {
-                let text =
-                    gatt::info_string(crate::FIRMWARE, &base_mac(), probe::word(probe_layout::CHI));
-                svc.info.set(
-                    server,
-                    &Vec::from_slice(text.as_bytes()).unwrap_or_default(),
-                )
-            } else if handle == svc.pet_mode.handle {
-                svc.pet_mode.set(
-                    server,
-                    &gatt::probe_byte(probe::word(probe_layout::PET_SELECTED)),
-                )
-            } else if handle == svc.led_pattern.handle {
-                svc.led_pattern.set(
-                    server,
-                    &gatt::probe_byte(probe::word(probe_layout::PATTERN)),
-                )
-            } else {
-                Ok(())
-            };
+            refresh_read_value(server, read.handle());
             read.accept()
         }
         GattEvent::Write(write) if write.handle() == server.mw.rpc.handle => {

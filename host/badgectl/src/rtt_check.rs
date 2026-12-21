@@ -259,10 +259,9 @@ fn overlaps(a: &Range<u64>, b: &Range<u64>) -> bool {
     a.start < b.end && b.start < a.end
 }
 
-/// Every questionable field of `block`, read from `addr`.
-pub fn check(block: &ControlBlock, addr: u64, map: &MemoryMap, layout: Option<&Layout>, names: &Names) -> Vec<Finding> {
+/// The block header: ID, channel counts, and counts against the layout.
+fn check_header(block: &ControlBlock, layout: Option<&Layout>, out: &mut Vec<Finding>) {
     use Severity::{Corrupt, Differs};
-    let mut out = Vec::new();
     if block.id != ID {
         out.push(finding(Corrupt, "id", format!("\"{}\"", id_text(&block.id)), format!("\"{}\"", id_text(&ID))));
     }
@@ -271,81 +270,110 @@ pub fn check(block: &ControlBlock, addr: u64, map: &MemoryMap, layout: Option<&L
             out.push(finding(Corrupt, field, count.to_string(), format!("1..={MAX_CHANNELS}")));
         }
     }
-    if let Some(l) = layout {
-        for (field, count, want) in
-            [("max_up_channels", block.max_up, l.up.len()), ("max_down_channels", block.max_down, l.down.len())]
-        {
-            if (1..=MAX_CHANNELS).contains(&count) && count as usize != want {
-                out.push(finding(Differs, field, count.to_string(), format!("{want} (firmware/src/rtt.rs)")));
+    let Some(l) = layout else { return };
+    for (field, count, want) in
+        [("max_up_channels", block.max_up, l.up.len()), ("max_down_channels", block.max_down, l.down.len())]
+    {
+        if (1..=MAX_CHANNELS).contains(&count) && count as usize != want {
+            out.push(finding(Differs, field, count.to_string(), format!("{want} (firmware/src/rtt.rs)")));
+        }
+    }
+}
+
+/// The buffer of one channel: inside RAM, outside the control block and
+/// every earlier buffer. True if the size is valid; the range is then
+/// recorded in `buffers`.
+fn check_buffer(
+    path: &str,
+    c: &Channel,
+    map: &MemoryMap,
+    block_range: &Range<u64>,
+    buffers: &mut Vec<(String, Range<u64>)>,
+    out: &mut Vec<Finding>,
+) -> bool {
+    use Severity::Corrupt;
+    let buf = u64::from(c.buffer);
+    let size = u64::from(c.size);
+    if !in_range(&map.ram, buf, 1) {
+        out.push(finding(Corrupt, format!("{path}.buffer"), format!("{buf:#010x}"), ram_text(map)));
+        return false;
+    }
+    if size == 0 || !in_range(&map.ram, buf, size) {
+        out.push(finding(
+            Corrupt,
+            format!("{path}.size"),
+            size.to_string(),
+            format!("1..={} (buffer {buf:#010x} must end in RAM)", map.ram.end - buf),
+        ));
+        return false;
+    }
+    let range = buf..buf + size;
+    if overlaps(&range, block_range) {
+        out.push(finding(
+            Corrupt,
+            format!("{path}.buffer"),
+            format!("{buf:#010x}..{:#010x}", range.end),
+            format!("outside the control block {:#010x}..{:#010x}", block_range.start, block_range.end),
+        ));
+    }
+    if let Some((other, _)) = buffers.iter().find(|(_, r)| overlaps(r, &range)) {
+        out.push(finding(
+            Corrupt,
+            format!("{path}.buffer"),
+            format!("{buf:#010x}..{:#010x}", range.end),
+            format!("no overlap with {other}.buffer"),
+        ));
+    }
+    buffers.push((path.to_string(), range));
+    true
+}
+
+/// The cursors, flags and name pointer of one channel. True if the name
+/// pointer is plausible.
+fn check_fields(path: &str, c: &Channel, map: &MemoryMap, out: &mut Vec<Finding>) -> bool {
+    use Severity::Corrupt;
+    if c.size != 0 {
+        for (field, v) in [("write", c.write), ("read", c.read)] {
+            if v >= c.size {
+                out.push(finding(Corrupt, format!("{path}.{field}"), v.to_string(), format!("< size {}", c.size)));
             }
         }
     }
+    if c.flags & !MODE_MASK != 0 || c.flags & MODE_MASK == MODE_MASK {
+        out.push(finding(Corrupt, format!("{path}.flags"), format!("{:#x}", c.flags), "mode 0, 1 or 2, no other bits"));
+    }
+    let name_ptr = u64::from(c.name_ptr);
+    let name_ok = in_range(&map.ram, name_ptr, 1) || in_range(&map.rodata, name_ptr, 1);
+    if !name_ok {
+        out.push(finding(Corrupt, format!("{path}.name"), format!("{name_ptr:#010x}"), "pointer into RAM or rodata"));
+    }
+    name_ok
+}
+
+/// Every questionable field of `block`, read from `addr`.
+pub fn check(block: &ControlBlock, addr: u64, map: &MemoryMap, layout: Option<&Layout>, names: &Names) -> Vec<Finding> {
+    use Severity::Differs;
+    let mut out = Vec::new();
+    check_header(block, layout, &mut out);
     let block_range = addr..addr + block.len();
     let mut buffers: Vec<(String, Range<u64>)> = Vec::new();
     for (dir, i, c) in block.channels() {
         let path = format!("{}[{i}]", dir.as_str());
-        let buf = u64::from(c.buffer);
-        let size = u64::from(c.size);
-        let mut size_ok = false;
-        if !in_range(&map.ram, buf, 1) {
-            out.push(finding(Corrupt, format!("{path}.buffer"), format!("{buf:#010x}"), ram_text(map)));
-        } else if size == 0 || !in_range(&map.ram, buf, size) {
-            out.push(finding(
-                Corrupt,
-                format!("{path}.size"),
-                size.to_string(),
-                format!("1..={} (buffer {buf:#010x} must end in RAM)", map.ram.end - buf),
-            ));
-        } else {
-            size_ok = true;
-            let range = buf..buf + size;
-            if overlaps(&range, &block_range) {
-                out.push(finding(
-                    Corrupt,
-                    format!("{path}.buffer"),
-                    format!("{buf:#010x}..{:#010x}", range.end),
-                    format!("outside the control block {:#010x}..{:#010x}", block_range.start, block_range.end),
-                ));
-            }
-            if let Some((other, _)) = buffers.iter().find(|(_, r)| overlaps(r, &range)) {
-                out.push(finding(
-                    Corrupt,
-                    format!("{path}.buffer"),
-                    format!("{buf:#010x}..{:#010x}", range.end),
-                    format!("no overlap with {other}.buffer"),
-                ));
-            }
-            buffers.push((path.clone(), range));
-        }
-        if size != 0 {
-            for (field, v) in [("write", c.write), ("read", c.read)] {
-                if v >= c.size {
-                    out.push(finding(Corrupt, format!("{path}.{field}"), v.to_string(), format!("< size {}", c.size)));
-                }
-            }
-        }
-        if c.flags & !MODE_MASK != 0 || c.flags & MODE_MASK == MODE_MASK {
-            out.push(finding(Corrupt, format!("{path}.flags"), format!("{:#x}", c.flags), "mode 0, 1 or 2, no other bits"));
-        }
-        let name_ptr = u64::from(c.name_ptr);
-        let name_ok = in_range(&map.ram, name_ptr, 1) || in_range(&map.rodata, name_ptr, 1);
-        if !name_ok {
-            out.push(finding(Corrupt, format!("{path}.name"), format!("{name_ptr:#010x}"), "pointer into RAM or rodata"));
-        }
+        let size_ok = check_buffer(&path, c, map, &block_range, &mut buffers, &mut out);
+        let name_ok = check_fields(&path, c, map, &mut out);
         let spec = layout.and_then(|l| match dir {
             Direction::Up => l.up.get(i),
             Direction::Down => l.down.get(i),
         });
-        if let Some(spec) = spec {
-            if name_ok
-                && let Some(name) = names.get(dir, i)
-                && name != spec.name
-            {
-                out.push(finding(Differs, format!("{path}.name"), format!("\"{name}\""), format!("\"{}\"", spec.name)));
-            }
-            if size_ok && c.size != spec.size {
-                out.push(finding(Differs, format!("{path}.size"), c.size.to_string(), spec.size.to_string()));
-            }
+        let Some(spec) = spec else { continue };
+        if name_ok
+            && let Some(name) = names.get(dir, i)
+            && name != spec.name
+        {
+            out.push(finding(Differs, format!("{path}.name"), format!("\"{name}\""), format!("\"{}\"", spec.name)));
+        }
+        if size_ok && c.size != spec.size {
+            out.push(finding(Differs, format!("{path}.size"), c.size.to_string(), spec.size.to_string()));
         }
     }
     out

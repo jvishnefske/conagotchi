@@ -217,6 +217,73 @@ fn png_path(dir: &Path, badge: usize, t: u64) -> PathBuf {
     dir.join(format!("badge{badge}-{t:08}.png"))
 }
 
+/// Sends the app's start-up messages to every badge that has just booted.
+fn start_apps<N: Network>(
+    world: &mut World<N>,
+    plan: &RunPlan<'_>,
+    app_started: &mut [bool],
+    seq: &mut u32,
+) -> Result<()> {
+    let Some(module) = &plan.app else { return Ok(()) };
+    for (i, started) in app_started.iter_mut().enumerate() {
+        if !*started && world.node(i)?.booted() {
+            *started = true;
+            for msg in app_msgs(module, seq)? {
+                world.send_host(i, &msg)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Prints badge `i`'s new messages and, when due, writes its frame as a PNG.
+fn emit_badge<N: Network>(
+    world: &mut World<N>,
+    plan: &RunPlan<'_>,
+    i: usize,
+    id: &str,
+    now: u64,
+    last_png: &mut Option<u64>,
+) -> Result<()> {
+    let args = plan.args;
+    for (t, kind) in world.take_messages(i)? {
+        let show = args.events || matches!(kind, BadgeMsg_::Kind::Response(_));
+        if show {
+            println!("{}", message_line(i, id, t, &kind, plan.json));
+        }
+    }
+    let Some(dir) = &args.png else { return Ok(()) };
+    let due = last_png.is_none_or(|t| now >= t + args.png_every_ms);
+    if due && let Some(fb) = world.take_frame(i)? {
+        *last_png = Some(now);
+        let path = png_path(dir, i, now);
+        std::fs::write(&path, png::framebuffer_png(&fb)).with_context(|| format!("writing {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// The end-of-run summary line per badge, plus its last PNG.
+fn report_badges<N: Network>(world: &mut World<N>, ids: &[badge_core::oz::PeerId], args: &SimArgs) -> Result<()> {
+    for (i, id) in ids.iter().enumerate() {
+        let dropped = world.dropped(i)?;
+        if dropped > 0 {
+            eprintln!("badge {i}: {dropped} output record(s) dropped (output region full)");
+        }
+        let node = world.node(i)?;
+        let leds = node.leds().map_or_else(
+            || "-".to_string(),
+            |c| c.iter().map(|c| format!("{:06x}", c.packed())).collect::<Vec<_>>().join(" "),
+        );
+        eprintln!("badge {i} {}: leds {leds}; {}", id.as_str(), format::wasm_status_text(&node.wasm_status()));
+        if let Some(dir) = &args.png {
+            let path = png_path(dir, i, world.now_ms());
+            std::fs::write(&path, png::framebuffer_png(&world.frame(i)?))
+                .with_context(|| format!("writing {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn run_world<N: Network>(mut world: World<N>, plan: RunPlan<'_>) -> Result<()> {
     let args = plan.args;
     let ids: Vec<_> = (0..world.len()).map(|i| world.node(i).map(world::Node::peer_id)).collect::<Result<_, _>>()?;
@@ -238,33 +305,9 @@ fn run_world<N: Network>(mut world: World<N>, plan: RunPlan<'_>) -> Result<()> {
         let now = world.now_ms();
         scenario.run_due(&mut world, &mut seq)?;
         world.step()?;
-        for (i, started) in app_started.iter_mut().enumerate() {
-            if let Some(module) = &plan.app
-                && !*started
-                && world.node(i)?.booted()
-            {
-                *started = true;
-                for msg in app_msgs(module, &mut seq)? {
-                    world.send_host(i, &msg)?;
-                }
-            }
-        }
+        start_apps(&mut world, &plan, &mut app_started, &mut seq)?;
         for (i, id) in ids.iter().enumerate() {
-            for (t, kind) in world.take_messages(i)? {
-                let show = args.events || matches!(kind, BadgeMsg_::Kind::Response(_));
-                if show {
-                    println!("{}", message_line(i, id.as_str(), t, &kind, plan.json));
-                }
-            }
-            if let Some(dir) = &args.png {
-                let due = last_png[i].is_none_or(|t| now >= t + args.png_every_ms);
-                if due && let Some(fb) = world.take_frame(i)? {
-                    last_png[i] = Some(now);
-                    let path = png_path(dir, i, now);
-                    std::fs::write(&path, png::framebuffer_png(&fb))
-                        .with_context(|| format!("writing {}", path.display()))?;
-                }
-            }
+            emit_badge(&mut world, &plan, i, id.as_str(), now, &mut last_png[i])?;
         }
         if args.realtime {
             let target = start + Duration::from_millis(world.now_ms());
@@ -276,23 +319,7 @@ fn run_world<N: Network>(mut world: World<N>, plan: RunPlan<'_>) -> Result<()> {
     if !scenario.finished() {
         eprintln!("warning: the run ended before every script step ran");
     }
-    for (i, id) in ids.iter().enumerate() {
-        let dropped = world.dropped(i)?;
-        if dropped > 0 {
-            eprintln!("badge {i}: {dropped} output record(s) dropped (output region full)");
-        }
-        let node = world.node(i)?;
-        let leds = node.leds().map_or_else(
-            || "-".to_string(),
-            |c| c.iter().map(|c| format!("{:06x}", c.packed())).collect::<Vec<_>>().join(" "),
-        );
-        eprintln!("badge {i} {}: leds {leds}; {}", id.as_str(), format::wasm_status_text(&node.wasm_status()));
-        if let Some(dir) = &args.png {
-            let path = png_path(dir, i, world.now_ms());
-            std::fs::write(&path, png::framebuffer_png(&world.frame(i)?))
-                .with_context(|| format!("writing {}", path.display()))?;
-        }
-    }
+    report_badges(&mut world, &ids, args)?;
     Ok(())
 }
 

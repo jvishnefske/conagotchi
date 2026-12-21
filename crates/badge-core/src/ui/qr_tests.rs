@@ -6,12 +6,23 @@ extern crate std;
 
 use std::{vec, vec::Vec as StdVec};
 
+use badge_proto::Screen;
 use core::convert::Infallible;
-use embedded_graphics::{Pixel, pixelcolor::raw::RawU16};
+use embedded_graphics::{
+    Pixel,
+    draw_target::DrawTarget,
+    geometry::{OriginDimensions, Size},
+    pixelcolor::{
+        Rgb565,
+        raw::{RawData, RawU16},
+    },
+};
 
-use super::*;
-use crate::app::BoardInfo;
+use super::{DOTS_Y, QR_BOX, QR_BOX_SIDE, QR_QUIET, QR_SCALE, TEXT, render, to_rgb565};
+use crate::app::{App, BoardInfo};
+use crate::color::Color;
 use crate::io::{ButtonMask, Input, Millis};
+use crate::qr;
 
 const SIZE: usize = 240;
 /// Firmware string as the shell builds it (crate name and version).
@@ -162,9 +173,7 @@ fn fr32_home_qr_modules_are_4px_blocks_with_white_quiet_zone() {
     for y in 0..QR_BOX_SIDE {
         for x in 0..QR_BOX_SIDE {
             let (mx, my) = (x / QR_SCALE, y / QR_SCALE);
-            let dark = mx >= QR_QUIET
-                && my >= QR_QUIET
-                && qr::module(mx - QR_QUIET, my - QR_QUIET);
+            let dark = mx >= QR_QUIET && my >= QR_QUIET && qr::module(mx - QR_QUIET, my - QR_QUIET);
             let want = if dark { black } else { white };
             assert_eq!(fb.get(x0 + x, y0 + y), want, "QR box pixel ({x},{y})");
         }

@@ -223,6 +223,51 @@ struct MDir {
     found: u32,
 }
 
+/// CRCs `len` payload bytes at `off`, one chunk at a time. Returns whether
+/// the payload equals `name` (always false when `name` is `None`) and its
+/// first 8 bytes (a tail pair).
+fn scan_payload<R: ReadBlock>(
+    dev: &mut R,
+    block: u32,
+    off: u32,
+    len: u32,
+    crc: &mut u32,
+    name: Option<&[u8]>,
+) -> Result<(bool, [u8; 8]), LfsError<R::Error>> {
+    let mut same = name.is_some_and(|n| len as usize == n.len());
+    let mut head = [0u8; 8];
+    let mut buf = [0u8; CHUNK];
+    let mut pos = 0u32;
+    for _ in 0..len.div_ceil(CHUNK as u32) {
+        let n = (len - pos).min(CHUNK as u32) as usize;
+        let part = &mut buf[..n];
+        dev.read(block, off + pos, part).map_err(LfsError::Io)?;
+        *crc = crc32(*crc, part);
+        let p = pos as usize;
+        if same {
+            same = name.and_then(|nm| nm.get(p..p + n)) == Some(&part[..]);
+        }
+        for (i, &b) in part.iter().enumerate() {
+            if let Some(h) = head.get_mut(p + i) {
+                *h = b;
+            }
+        }
+        pos += n as u32;
+    }
+    Ok((same, head))
+}
+
+/// The tag of the searched name entry after a splice (create or delete).
+fn apply_splice(best: u32, tag: u32) -> u32 {
+    if tag == mktag(TYPE_DELETE, 0, 0) | (mktag(0, 0x3FF, 0) & best) {
+        best | INVALID
+    } else if best != NO_TAG && id(tag) <= id(best) {
+        best.wrapping_add(splice_delta(tag))
+    } else {
+        best
+    }
+}
+
 /// Forward pass over `block`: verifies the commit CRCs and, if `name` is
 /// given, tracks the tag of the matching name entry. `None` if the block has
 /// no valid commit.
@@ -269,33 +314,10 @@ fn fetch_block<R: ReadBlock>(
         // bytes (a tail pair) on the way.
         let len = dsize(tag) - 4;
         let is_name = type1(tag) == TYPE_NAME;
-        let mut same = is_name && len as usize == name.len();
-        let mut head = [0u8; 8];
-        let mut buf = [0u8; CHUNK];
-        let mut pos = 0u32;
-        for _ in 0..len.div_ceil(CHUNK as u32) {
-            let n = (len - pos).min(CHUNK as u32) as usize;
-            let part = &mut buf[..n];
-            dev.read(block, off + 4 + pos, part).map_err(LfsError::Io)?;
-            crc = crc32(crc, part);
-            let p = pos as usize;
-            if same {
-                same = name.get(p..p + n) == Some(&part[..]);
-            }
-            for (i, &b) in part.iter().enumerate() {
-                if let Some(h) = head.get_mut(p + i) {
-                    *h = b;
-                }
-            }
-            pos += n as u32;
-        }
+        let (same, head) = scan_payload(dev, block, off + 4, len, &mut crc, is_name.then_some(name))?;
 
         if type1(tag) == TYPE_SPLICE {
-            if tag == mktag(TYPE_DELETE, 0, 0) | (mktag(0, 0x3FF, 0) & best) {
-                best |= INVALID;
-            } else if best != NO_TAG && id(tag) <= id(best) {
-                best = best.wrapping_add(splice_delta(tag));
-            }
+            best = apply_splice(best, tag);
         } else if type1(tag) == TYPE_TAIL {
             split = chunk(tag) & 1 != 0;
             let [a0, a1, a2, a3, b0, b1, b2, b3] = head;

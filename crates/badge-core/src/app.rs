@@ -784,18 +784,7 @@ impl App {
                 );
             }
             Cmd::SetLed(s) => {
-                let slot = usize::try_from(s.index)
-                    .ok()
-                    .and_then(|i| self.manual.get_mut(i));
-                match slot {
-                    Some(slot) => {
-                        *slot = Color::from_packed(s.color.map_or(0, |c| c.rgb));
-                        self.pattern = LedPattern::Manual;
-                        self.redraw_if_on(Screen::Leds, out);
-                        out.ack(seq);
-                    }
-                    None => out.error(seq, ErrorCode::BadArgument, "led index > 7"),
-                }
+                self.set_led(seq, s.index, s.color.map_or(0, |c| c.rgb), out);
             }
             Cmd::SetLeds(s) => {
                 for (slot, c) in self.manual.iter_mut().zip(s.colors.iter()) {
@@ -805,39 +794,8 @@ impl App {
                 self.redraw_if_on(Screen::Leds, out);
                 out.ack(seq);
             }
-            Cmd::SetPattern(s) => {
-                let brightness = u8::try_from(s.brightness);
-                match brightness {
-                    Ok(b) if leds::is_supported(s.pattern) => {
-                        self.pattern = s.pattern;
-                        if b != 0 {
-                            self.brightness = b;
-                        }
-                        self.redraw_if_on(Screen::Leds, out);
-                        out.ack(seq);
-                    }
-                    _ => out.error(seq, ErrorCode::BadArgument, "pattern or brightness"),
-                }
-            }
-            Cmd::SetIndicator(s) => {
-                let valid = match s.which {
-                    Indicator::Alert => {
-                        self.indicators.alert = s.on;
-                        true
-                    }
-                    Indicator::Raffle => {
-                        self.indicators.raffle = s.on;
-                        true
-                    }
-                    _ => false,
-                };
-                if valid {
-                    out.push(Effect::Indicator(s.which, s.on));
-                    out.ack(seq);
-                } else {
-                    out.error(seq, ErrorCode::BadArgument, "indicator");
-                }
-            }
+            Cmd::SetPattern(s) => self.set_pattern(seq, s.pattern, s.brightness, out),
+            Cmd::SetIndicator(s) => self.set_indicator(seq, s.which, s.on, out),
             Cmd::ShowScreen(s) => {
                 if SCREEN_ORDER.contains(&s.screen) {
                     self.set_screen(s.screen, out);
@@ -912,15 +870,7 @@ impl App {
             Cmd::GpioRead(_) | Cmd::GpioWrite(_) => {
                 out.error(seq, ErrorCode::Unsupported, "gpio needs dev build");
             }
-            Cmd::WifiScan(_) => {
-                if self.wifi_scan.is_busy() {
-                    out.error(seq, ErrorCode::Busy, "wifi scan running");
-                } else {
-                    self.wifi_scan = ScanState::Scanning;
-                    out.push(Effect::WifiScan { seq: Some(seq) });
-                    self.redraw_if_on(Screen::Wifi, out);
-                }
-            }
+            Cmd::WifiScan(_) => self.wifi_scan_host(seq, out),
             Cmd::WifiConnect(c) => {
                 if c.ssid.is_empty() {
                     out.error(seq, ErrorCode::BadArgument, "empty ssid");
@@ -933,22 +883,7 @@ impl App {
                 }
             }
             Cmd::WifiStatus(_) => out.push(Effect::WifiStatus { seq }),
-            Cmd::BleScan(b) => {
-                if self.ble_scan.is_busy() {
-                    out.error(seq, ErrorCode::Busy, "ble scan running");
-                } else {
-                    let duration_ms = match b.duration_ms {
-                        0 => DEFAULT_BLE_SCAN_MS,
-                        d => d.min(MAX_BLE_SCAN_MS),
-                    };
-                    self.ble_scan = ScanState::Scanning;
-                    out.push(Effect::BleScan {
-                        seq: Some(seq),
-                        duration_ms,
-                    });
-                    self.redraw_if_on(Screen::Ble, out);
-                }
-            }
+            Cmd::BleScan(b) => self.ble_scan_host(seq, b.duration_ms, out),
             Cmd::BleAdvertise(a) => {
                 self.adv_request = a.name.clone();
                 out.push(Effect::BleAdvertise { seq, name: a.name });
@@ -961,20 +896,7 @@ impl App {
                 }
                 Err(_) => out.error(seq, ErrorCode::BadArgument, "pet mode"),
             },
-            Cmd::GetBleMetrics(_) => {
-                let m = self.ble_stats;
-                let lobby_peers = u32::try_from(self.trade.lobby_len()).unwrap_or(u32::MAX);
-                out.respond(
-                    seq,
-                    Body::BleMetrics(BleMetrics {
-                        adv_per_s: u32::from(m.adv_per_s),
-                        unique_10s: u32::from(m.unique_10s),
-                        oz_badges: u32::from(m.oz_badges),
-                        strongest_rssi: i32::from(m.strongest_rssi),
-                        lobby_peers,
-                    }),
-                );
-            }
+            Cmd::GetBleMetrics(_) => out.respond(seq, Body::BleMetrics(self.ble_metrics_body())),
             Cmd::GetSync(_) => out.respond(
                 seq,
                 Body::Sync(SyncState {
@@ -996,6 +918,85 @@ impl App {
             | Cmd::WasmStart(_)
             | Cmd::WasmStop(_)
             | Cmd::GetWasm(_)) => self.wasm_host(seq, cmd, out),
+        }
+    }
+
+    fn set_led(&mut self, seq: u32, index: u32, rgb: u32, out: &mut Out) {
+        let slot = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.manual.get_mut(i));
+        let Some(slot) = slot else {
+            out.error(seq, ErrorCode::BadArgument, "led index > 7");
+            return;
+        };
+        *slot = Color::from_packed(rgb);
+        self.pattern = LedPattern::Manual;
+        self.redraw_if_on(Screen::Leds, out);
+        out.ack(seq);
+    }
+
+    fn set_pattern(&mut self, seq: u32, pattern: LedPattern, brightness: u32, out: &mut Out) {
+        match u8::try_from(brightness) {
+            Ok(b) if leds::is_supported(pattern) => {
+                self.pattern = pattern;
+                if b != 0 {
+                    self.brightness = b;
+                }
+                self.redraw_if_on(Screen::Leds, out);
+                out.ack(seq);
+            }
+            _ => out.error(seq, ErrorCode::BadArgument, "pattern or brightness"),
+        }
+    }
+
+    fn set_indicator(&mut self, seq: u32, which: Indicator, on: bool, out: &mut Out) {
+        match which {
+            Indicator::Alert => self.indicators.alert = on,
+            Indicator::Raffle => self.indicators.raffle = on,
+            _ => {
+                out.error(seq, ErrorCode::BadArgument, "indicator");
+                return;
+            }
+        }
+        out.push(Effect::Indicator(which, on));
+        out.ack(seq);
+    }
+
+    fn wifi_scan_host(&mut self, seq: u32, out: &mut Out) {
+        if self.wifi_scan.is_busy() {
+            out.error(seq, ErrorCode::Busy, "wifi scan running");
+            return;
+        }
+        self.wifi_scan = ScanState::Scanning;
+        out.push(Effect::WifiScan { seq: Some(seq) });
+        self.redraw_if_on(Screen::Wifi, out);
+    }
+
+    fn ble_scan_host(&mut self, seq: u32, requested_ms: u32, out: &mut Out) {
+        if self.ble_scan.is_busy() {
+            out.error(seq, ErrorCode::Busy, "ble scan running");
+            return;
+        }
+        let duration_ms = match requested_ms {
+            0 => DEFAULT_BLE_SCAN_MS,
+            d => d.min(MAX_BLE_SCAN_MS),
+        };
+        self.ble_scan = ScanState::Scanning;
+        out.push(Effect::BleScan {
+            seq: Some(seq),
+            duration_ms,
+        });
+        self.redraw_if_on(Screen::Ble, out);
+    }
+
+    fn ble_metrics_body(&self) -> BleMetrics {
+        let m = self.ble_stats;
+        BleMetrics {
+            adv_per_s: u32::from(m.adv_per_s),
+            unique_10s: u32::from(m.unique_10s),
+            oz_badges: u32::from(m.oz_badges),
+            strongest_rssi: i32::from(m.strongest_rssi),
+            lobby_peers: u32::try_from(self.trade.lobby_len()).unwrap_or(u32::MAX),
         }
     }
 

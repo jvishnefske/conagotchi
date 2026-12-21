@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BLOCK = 4096
 
 # Fake keys: 32 bytes of obvious test patterns, as hex text.
+KEY_FILE = "radio_key.txt"
 FAKE_KEY_A = "00112233445566778899aabbccddeeff" "0123456789abcdeffedcba9876543210"
 FAKE_KEY_B = "deadbeef" * 8
 
@@ -68,7 +69,7 @@ def key_inline():
     """Inline fake key with surrounding whitespace, plus non-inline files."""
     fs = new_fs(8)
     write(fs, "boot.py", "# fake boot\n")
-    write(fs, "radio_key.txt", " \t" + FAKE_KEY_A + "\r\n")
+    write(fs, KEY_FILE, " \t" + FAKE_KEY_A + "\r\n")
     write(fs, "big.txt", pattern(1000, 251))    # CTZ, single block
     write(fs, "huge.bin", pattern(6000, 253))   # CTZ, two blocks
     fs.mkdir("data")
@@ -84,7 +85,7 @@ def key_split():
     for i in range(120):
         name = "f%03d_" % i + "x" * 58   # 63-byte names
         write(fs, name, "")
-    write(fs, "radio_key.txt", FAKE_KEY_B + "\n")
+    write(fs, KEY_FILE, FAKE_KEY_B + "\n")
     return save(fs, "key_split.img")
 
 
@@ -92,7 +93,7 @@ def key_rewrite():
     """Both blocks of the root pair hold valid commits: the older block has
     key A, the newer one key B."""
     fs = new_fs(8)
-    write(fs, "radio_key.txt", FAKE_KEY_A + "\n")
+    write(fs, KEY_FILE, FAKE_KEY_A + "\n")
     start = revs(bytes(fs.context.buffer))
     for i in range(400):
         write(fs, "filler.txt", "%04d" % i + "y" * 60)
@@ -102,7 +103,7 @@ def key_rewrite():
     else:
         raise SystemExit("root pair never compacted")
     before = revs(bytes(fs.context.buffer))
-    write(fs, "radio_key.txt", FAKE_KEY_B + "\n")
+    write(fs, KEY_FILE, FAKE_KEY_B + "\n")
     after = revs(bytes(fs.context.buffer))
     if before != after:
         raise SystemExit("key B write compacted the pair; adjust the loop")
@@ -110,7 +111,7 @@ def key_rewrite():
 
 
 def key_missing():
-    """A valid filesystem without radio_key.txt."""
+    """A valid filesystem without the key file."""
     fs = new_fs(8)
     write(fs, "boot.py", "# fake boot\n")
     write(fs, "radio_key.bak", FAKE_KEY_A + "\n")
