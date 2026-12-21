@@ -4,12 +4,21 @@ extern crate std;
 
 use std::{vec, vec::Vec as StdVec};
 
-use badge_proto::{BleAdvertise, HostMsg, HostMsg_::Cmd, ShowScreen};
+use badge_proto::{BleAdvertise, HostMsg, HostMsg_::Cmd, Screen, ShowScreen};
 use core::convert::Infallible;
-use embedded_graphics::{Pixel, pixelcolor::raw::RawU16};
+use embedded_graphics::{
+    Pixel,
+    draw_target::DrawTarget,
+    geometry::{OriginDimensions, Size},
+    pixelcolor::{
+        Rgb565,
+        raw::{RawData, RawU16},
+    },
+};
+use heapless::String;
 
-use super::*;
-use crate::app::BoardInfo;
+use super::{BG, CENTER, RADIUS, ble_lines, render, to_rgb565};
+use crate::app::{App, BoardInfo};
 use crate::ble_metrics::BleSnapshot;
 use crate::io::{Effect, Input};
 

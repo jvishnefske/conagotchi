@@ -11,12 +11,15 @@
 
 #include "mw_frame.h"
 
-static int failures = 0;
+static int& failures() {
+  static int count = 0;
+  return count;
+}
 #define CHECK(cond)                                                        \
   do {                                                                     \
     if (!(cond)) {                                                         \
       std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);          \
-      ++failures;                                                          \
+      ++failures();                                                        \
     }                                                                      \
   } while (0)
 
@@ -124,8 +127,8 @@ int main() {
   malformed_frames_are_rejected();
   keys_and_limits_follow_middleware();
   dedup_is_per_sender_and_key();
-  if (failures != 0) {
-    std::printf("%d check(s) failed\n", failures);
+  if (failures() != 0) {
+    std::printf("%d check(s) failed\n", failures());
     return 1;
   }
   std::printf("mw_frame: all checks passed\n");

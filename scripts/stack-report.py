@@ -74,17 +74,46 @@ def elf_arg(elf):
     return path
 
 
-def parse(elf, objdump, disasm=None):
+def read_disasm(elf, objdump, disasm=None):
+    """The disassembly text: from the `disasm` file, or objdump of the ELF."""
     if disasm:
         with open(confine(disasm, os.getcwd()), encoding="utf-8") as f:
-            out = f.read()
-    else:
-        cmd = [find_objdump(objdump), "-d", "--no-show-raw-insn", "-C", "--",
-               elf_arg(elf)]
-        out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+            return f.read()
+    cmd = [find_objdump(objdump), "-d", "--no-show-raw-insn", "-C", "--",
+           elf_arg(elf)]
+    return subprocess.run(cmd, check=True, capture_output=True,
+                          text=True).stdout
+
+
+def prologue_step(line, state, seen, lit, frames, cur):
+    """One line of the frame-size state machine for function `cur`.
+
+    State 0 waits for the `entry` instruction, state 1 watches the next few
+    lines for a literal load and the `movsp` that adds it to the frame, and
+    state 2 is done. Returns the new (state, seen, lit)."""
+    if state == 0:
+        m = ENTRY.search(line)
+        if m:
+            frames[cur] = int(m.group(1), 0)
+            return 1, 0, lit
+        return state, seen, lit
+    if state != 1:
+        return state, seen, lit
+    seen += 1
+    m = L32R.search(line)
+    if m:
+        lit = int(m.group(1), 16)
+    if "movsp\ta1" in line and lit is not None:
+        frames[cur] += lit
+        return 2, seen, lit
+    return (2 if seen >= 4 else state), seen, lit
+
+
+def parse(elf, objdump, disasm=None):
+    out = read_disasm(elf, objdump, disasm)
     names, frames, refs = {}, {}, {}
     cur = None
-    state = 0
+    state = seen = 0
     lit = None
     for line in out.splitlines():
         m = FUNC.match(line)
@@ -97,21 +126,7 @@ def parse(elf, objdump, disasm=None):
             continue
         if cur is None:
             continue
-        if state == 0:
-            m = ENTRY.search(line)
-            if m:
-                frames[cur] = int(m.group(1), 0)
-                state, seen = 1, 0
-        elif state == 1:
-            seen += 1
-            m = L32R.search(line)
-            if m:
-                lit = int(m.group(1), 16)
-            if "movsp\ta1" in line and lit is not None:
-                frames[cur] += lit
-                state = 2
-            elif seen >= 4:
-                state = 2
+        state, seen, lit = prologue_step(line, state, seen, lit, frames, cur)
         for rx in (L32R, CALL):
             for m in rx.finditer(line):
                 refs[cur].add(int(m.group(1), 16))
