@@ -4,3 +4,7 @@
 radio_key*
 *.bin
 !crates/badge-core/**/fixtures/*.bin
+lcov.info
+coverage-peers.xml
+*.gcda
+*.gcno

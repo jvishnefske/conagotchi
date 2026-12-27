@@ -8,6 +8,8 @@ on:
   push:
     branches: ["main"]
   pull_request:
+    # ready_for_review re-runs the checks, including the SonarCloud scan, when a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -85,3 +87,78 @@ jobs:
         run: cargo test -p badgectl --features zenoh --locked
       - name: Clippy
         run: cargo clippy -p badgectl --all-targets --features zenoh --locked -- -D warnings
+
+  # Line coverage of the host workspace (both feature sets the host job tests) and of the
+  # ESP8266 peer's frame header (its golden-frame host test), for SonarCloud.
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System libraries for probe-rs, and gcovr
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config gcovr
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component llvm-tools-preview --target wasm32-unknown-unknown
+          rustc --version
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@dd6a4e8c5a973dd00c4f8f778734cdb021383565 # cargo-llvm-cov
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: coverage
+      - name: Rust coverage
+        run: |
+          cargo llvm-cov --no-report --workspace --locked
+          cargo llvm-cov --no-report --workspace --locked --features badge-core/dev
+          cargo llvm-cov report --lcov --output-path lcov.info
+          cargo llvm-cov report --summary-only | tee rust-coverage.txt
+          echo "::notice title=Rust line coverage::$(grep '^TOTAL' rust-coverage.txt)"
+      - name: Peer frame coverage
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror --coverage -O0 peers/esp8266-espnow/test_mw_frame.cpp -o test_mw_frame
+          ./test_mw_frame
+          gcovr --root . --filter 'peers/esp8266-espnow/mw_frame\.h' --sonarqube coverage-peers.xml --print-summary | tee peers-coverage.txt
+          echo "::notice title=Peer line coverage::$(grep '^lines' peers-coverage.txt)"
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: |
+            lcov.info
+            coverage-peers.xml
+          if-no-files-found: error
+
+  sonar:
+    # CI analysis, so SonarCloud gets the coverage reports (automatic analysis can't
+    # import them). Needs the SONAR_TOKEN secret and automatic analysis turned off.
+    name: sonarcloud
+    needs: coverage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history for blame and new-code detection
+          persist-credentials: false
+      - name: Toolchain (clippy for the Rust analyzer)
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustc --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+      - name: Check for the SonarCloud token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::SONAR_TOKEN secret is not set; SonarCloud can't receive this analysis."
+            exit 1
+          fi
+      - name: SonarCloud scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
