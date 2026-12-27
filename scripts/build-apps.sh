@@ -16,11 +16,17 @@
 # repository paths that panic locations embed, so the module does not
 # depend on where it was built and `--check` works on any machine. The committed apps/*.wasm are what the simulator tests load
 # and what `badgectl wasm load` uploads; each must fit
-# badge_core::board::PAYLOAD_MAX_IMAGE (16 KiB). Requires the stable
-# toolchain with the wasm32-unknown-unknown target (rustup +stable target
-# add wasm32-unknown-unknown) and network access for the git dependency on
-# the first build.
+# badge_core::board::PAYLOAD_MAX_IMAGE (16 KiB). Requires the toolchain
+# APP_TOOLCHAIN names with the wasm32-unknown-unknown target (rustup
+# toolchain install "$APP_TOOLCHAIN" --target wasm32-unknown-unknown) and
+# network access for the git dependency on the first build.
+#
+# The toolchain is pinned because compiler releases change the module's
+# bytes: with the floating stable channel, `--check` failed as soon as a new
+# stable came out. Moving the pin means rebuilding apps/*.wasm with it.
 set -euo pipefail
+
+APP_TOOLCHAIN="${APP_TOOLCHAIN:-1.100.1}"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 check=0
@@ -42,7 +48,7 @@ export RUSTFLAGS="-C link-arg=--page-size=1 \
 
 status=0
 for app in hello; do
-    (cd "$root/apps/$app" && cargo +stable build --release --locked)
+    (cd "$root/apps/$app" && cargo "+$APP_TOOLCHAIN" build --release --locked)
     built="$root/target/apps/wasm32-unknown-unknown/release/$app.wasm"
     dest="$root/apps/$app.wasm"
     size=$(stat -c %s "$built")
