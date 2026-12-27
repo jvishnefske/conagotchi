@@ -64,6 +64,8 @@ jobs:
         run: cargo build -p badge-sim --release --locked --target wasm32-unknown-unknown
       - name: badge-sim clippy for wasm32
         run: cargo clippy -p badge-sim --locked --target wasm32-unknown-unknown -- -D warnings
+      - name: Toolchain for the wasm apps (scripts/build-apps.sh pins it)
+        run: rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
       - name: Wasm apps (committed apps/*.wasm must match a fresh build)
         run: scripts/build-apps.sh --check
 
