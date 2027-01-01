@@ -248,3 +248,20 @@ fn fr28_errors_never_show_key_bytes() {
     let s = format!("{:?} {:?}", import(INLINE), parse_radio_key(b"deadbeefdeadbeefdeadbeefdeadbeef"));
     assert!(!s.contains("dead") && !s.contains("222") && !s.contains("173"), "{s}");
 }
+
+/// How a create / delete splice moves the name entry being looked up (as
+/// littlefs' `lfs_dir_fetchmatch`): deleting that very entry invalidates the
+/// match, a splice at or below its id shifts it by one, one above leaves it.
+#[test]
+fn fr28_splices_track_the_matched_entry() {
+    let found = mktag(TYPE_REG, 3, 24);
+    let at = |kind: u32, i: u32| mktag(kind, i, 0);
+
+    assert_eq!(apply_splice(found, at(TYPE_DELETE, 3)), found | INVALID, "the entry itself was deleted");
+    assert_eq!(apply_splice(found, at(TYPE_DELETE, 1)), mktag(TYPE_REG, 2, 24), "a lower entry was deleted");
+    assert_eq!(apply_splice(found, at(TYPE_CREATE, 3)), mktag(TYPE_REG, 4, 24), "created in front of it");
+    assert_eq!(apply_splice(found, at(TYPE_CREATE, 0)), mktag(TYPE_REG, 4, 24));
+    assert_eq!(apply_splice(found, at(TYPE_CREATE, 4)), found, "created after it");
+    assert_eq!(apply_splice(found, at(TYPE_DELETE, 5)), found, "a later entry was deleted");
+    assert_eq!(apply_splice(NO_TAG, at(TYPE_CREATE, 0)), NO_TAG, "no match yet stays no match");
+}

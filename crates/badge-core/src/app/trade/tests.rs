@@ -734,3 +734,35 @@ fn fr25_lost_in_tick_after_chi_arrived_defers_beacon_but_completes() {
     assert_eq!(done.len(), 1);
     assert_eq!(app.contacts().get(id("1A2B3C")).map(|c| c.chi), Some(Chi::Hck));
 }
+
+/// `GetBleMetrics` answers with the last `Input::BleStats` snapshot and the
+/// current trade-lobby size (FR-29).
+#[test]
+fn fr29_get_ble_metrics_reports_air_stats_and_lobby() {
+    use badge_proto::{BleMetrics, GetBleMetrics};
+    use crate::ble_metrics::BleSnapshot;
+
+    let (a, _) = tick(app(MAC_A), 0, 0);
+    let (a, fx) = host(a, 3, Cmd::GetBleMetrics(GetBleMetrics {}));
+    assert_eq!(one_body(&fx, 3), Body::BleMetrics(BleMetrics::default()), "nothing heard yet");
+
+    let snap = BleSnapshot { adv_per_s: 42, unique_10s: 17, oz_badges: 3, strongest_rssi: -41 };
+    let (a, _) = a.handle(Input::BleStats(snap));
+    let (a, _) = a.handle(lobby_input("OZGT:1A2B3C:------:~HCK", None, -50));
+    let (a, _) = a.handle(Input::RadioPacket {
+        via: Via::Link,
+        rssi: -100,
+        payload: Vec::from_slice(b"OZGT:2A2B3C:------:~ADM").expect("fits"),
+    });
+    let (_, fx) = host(a, 4, Cmd::GetBleMetrics(GetBleMetrics {}));
+    assert_eq!(
+        one_body(&fx, 4),
+        Body::BleMetrics(BleMetrics {
+            adv_per_s: 42,
+            unique_10s: 17,
+            oz_badges: 3,
+            strongest_rssi: -41,
+            lobby_peers: 2,
+        })
+    );
+}
