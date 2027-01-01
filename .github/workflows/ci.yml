@@ -129,7 +129,7 @@ jobs:
       - name: Python script tests and coverage (scripts/*.py)
         run: |
           set -o pipefail
-          python -m pip install pytest==9.0.2 pytest-cov==7.0.0
+          python -m pip install --only-binary :all: pytest==9.0.2 pytest-cov==7.0.0
           python -m pytest tests/scripts -p no:cacheprovider --cov --cov-config=tests/scripts/coveragerc \
             --cov-report=xml:coverage-python.xml --cov-report=term | tee python-coverage.txt
           echo "::notice title=Python line coverage::$(grep '^TOTAL' python-coverage.txt)"

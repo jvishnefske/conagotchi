@@ -198,7 +198,8 @@ def test_deepest_chain_and_recursion_cut(workdir):
     assert cycles == {(REC_B, REC_A)}
     total, chain = sr.deepest(HELPER, frames, refs, memo, set(), cycles)
     assert total == 64 + 16, "the first of two equally deep callees is kept"
-    assert chain[0] == HELPER and chain[1] in (LEAF, TWIN)
+    assert chain[0] == HELPER
+    assert chain[1] in (LEAF, TWIN)
 
 
 def _main(monkeypatch, capsys, *argv):
