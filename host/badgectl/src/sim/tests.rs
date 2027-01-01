@@ -366,3 +366,159 @@ fn fr39_demo_scenario_completes_the_trade() {
         assert_eq!(syncs, 1, "badge {i} answered its sync request");
     }
 }
+
+/// `badgectl sim` arguments for a short offline run (the CLI defaults, no
+/// script, app, PNGs or Zenoh).
+fn sim_args(badges: usize, duration_ms: u64) -> crate::cli::SimArgs {
+    crate::cli::SimArgs {
+        badges,
+        duration_ms,
+        realtime: false,
+        events: false,
+        png: None,
+        png_every_ms: 1000,
+        script: None,
+        app: None,
+        mac_base: 0x0200_c0ff_ee00,
+        stagger_ms: 1234,
+        rssi: -40,
+        zenoh: Vec::new(),
+        zenoh_listen: Vec::new(),
+    }
+}
+
+/// The PNG files `run` wrote for badge `badge` into `dir`, sorted by name.
+fn pngs(dir: &std::path::Path, badge: usize) -> Vec<std::path::PathBuf> {
+    let prefix = format!("badge{badge}-");
+    let mut out: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with(&prefix))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The whole `badgectl sim` shell: a script, the demo app on every badge,
+/// every message printed (text and JSON), and PNGs during the run and at the
+/// end, all written under the PNG directory.
+#[test]
+fn fr39_sim_run_writes_screens_and_runs_script_and_app() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("scenario.txt");
+    std::fs::write(&script, "1500 1 chi cry\n2600 0 ping 7\n").unwrap();
+    let app = dir.path().join("hello.wasm");
+    std::fs::write(&app, hello()).unwrap();
+    let shots = dir.path().join("png");
+    for json in [false, true] {
+        let mut args = sim_args(2, 3000);
+        args.events = true;
+        args.script = Some(script.clone());
+        args.app = Some(app.clone());
+        args.png = Some(shots.clone());
+        super::run(&args, None, json, &AtomicBool::new(false)).unwrap();
+    }
+    for badge in 0..2 {
+        let files = pngs(&shots, badge);
+        // Screens while running (at most one per png_every_ms) and the last one.
+        assert!(files.len() >= 2, "badge {badge}: {files:?}");
+        let last = files.last().unwrap();
+        assert_eq!(last.file_name().unwrap().to_str().unwrap(), format!("badge{badge}-00003000.png"));
+        for f in &files {
+            assert!(std::fs::read(f).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"), "{f:?} is a PNG");
+        }
+    }
+    assert!(pngs(&shots, 2).is_empty(), "only two badges");
+}
+
+/// Screens are written no more often than `--png-every-ms` of simulated time.
+#[test]
+fn fr39_sim_run_throttles_screens() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = sim_args(1, 4000);
+    args.png = Some(dir.path().to_path_buf());
+    args.png_every_ms = 1000;
+    super::run(&args, None, false, &AtomicBool::new(false)).unwrap();
+    let times: Vec<u64> = pngs(dir.path(), 0)
+        .iter()
+        .map(|p| p.file_stem().unwrap().to_str().unwrap().strip_prefix("badge0-").unwrap().parse().unwrap())
+        .collect();
+    assert!(times.len() >= 2, "{times:?}");
+    assert!(times.len() <= 6, "at most one per second plus the last: {times:?}");
+    for pair in times[..times.len() - 1].windows(2) {
+        assert!(pair[1] - pair[0] >= 1000, "{times:?}");
+    }
+}
+
+/// `--realtime` paces the loop to wall time; a script step after the end
+/// only warns.
+#[test]
+fn fr39_sim_run_realtime_paces_to_wall_time() {
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("late.txt");
+    std::fs::write(&script, "60000 0 ping\n").unwrap();
+    let mut args = sim_args(1, 300);
+    args.realtime = true;
+    args.script = Some(script);
+    let start = std::time::Instant::now();
+    super::run(&args, None, false, &AtomicBool::new(false)).unwrap();
+    assert!(start.elapsed() >= std::time::Duration::from_millis(250), "{:?}", start.elapsed());
+}
+
+/// A raised stop flag ends an unbounded run at once.
+#[test]
+fn fr39_sim_run_stops_on_the_stop_flag() {
+    use std::sync::atomic::AtomicBool;
+
+    let args = sim_args(1, 0);
+    super::run(&args, None, false, &AtomicBool::new(true)).unwrap();
+}
+
+/// Bad arguments are refused before anything runs.
+#[test]
+fn fr39_sim_run_refuses_bad_arguments() {
+    use std::sync::atomic::AtomicBool;
+
+    let stop = AtomicBool::new(false);
+    let err = super::run(&sim_args(0, 100), None, false, &stop).unwrap_err();
+    assert!(err.to_string().contains("--badges must be at least 1"), "{err}");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = sim_args(1, 100);
+    args.script = Some(dir.path().join("missing.txt"));
+    let err = super::run(&args, None, false, &stop).unwrap_err();
+    assert!(err.to_string().starts_with("reading "), "{err}");
+
+    let mut args = sim_args(1, 100);
+    args.app = Some(dir.path().join("missing.wasm"));
+    let err = super::run(&args, None, false, &stop).unwrap_err();
+    assert!(err.to_string().starts_with("reading "), "{err}");
+
+    let bad = dir.path().join("bad.txt");
+    std::fs::write(&bad, "100 5 ping\n").unwrap();
+    let mut args = sim_args(1, 100);
+    args.script = Some(bad);
+    let err = super::run(&args, None, false, &stop).unwrap_err();
+    assert!(err.to_string().contains("no badge 5"), "{err}");
+
+    let err = super::run(&sim_args(1, 100), Some(&dir.path().join("missing-sim.wasm")), false, &stop).unwrap_err();
+    assert!(err.to_string().starts_with("reading "), "{err}");
+}
+
+/// Without the `zenoh` feature, `--zenoh` is refused with a hint.
+#[cfg(not(feature = "zenoh"))]
+#[test]
+fn fr39_sim_run_zenoh_needs_the_feature() {
+    use std::sync::atomic::AtomicBool;
+
+    let mut args = sim_args(1, 100);
+    args.zenoh = vec!["tcp/127.0.0.1:7447".to_string()];
+    let err = super::run(&args, None, false, &AtomicBool::new(false)).unwrap_err();
+    assert!(err.to_string().contains("--features zenoh"), "{err}");
+}

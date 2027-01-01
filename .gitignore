@@ -8,3 +8,6 @@ lcov.info
 coverage-peers.xml
 *.gcda
 *.gcno
+coverage-python.xml
+.coverage
+__pycache__/

@@ -1,0 +1,6 @@
+# Coverage of scripts/*.py by tests/scripts (CI job "coverage"): paths relative
+# to the repository root, so SonarCloud maps the report onto its files.
+[run]
+relative_files = true
+include = scripts/*.py
+branch = true
