@@ -133,6 +133,8 @@ jobs:
           python -m pytest tests/scripts -p no:cacheprovider --cov --cov-config=tests/scripts/coveragerc \
             --cov-report=xml:coverage-python.xml --cov-report=term | tee python-coverage.txt
           echo "::notice title=Python line coverage::$(grep '^TOTAL' python-coverage.txt)"
+      - name: SonarCloud scope split (every tracked file in exactly one set; C/C++ as sources)
+        run: python3 scripts/check-sonar-scope.py
       - name: Upload coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
