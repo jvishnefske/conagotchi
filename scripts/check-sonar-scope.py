@@ -13,7 +13,7 @@ This check fails when a tracked file is kept by both sets (the scan stops:
 "can't be indexed twice"), by neither (it would go unanalysed), or is a
 C-family file kept as test code.
 
-Usage: check-sonar-scope.py [REPO]  (default: the repository holding this script)
+It takes no arguments: the repository is the one holding this script.
 Exit status 0 when every tracked file is in exactly one set, 1 otherwise.
 """
 
@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROPERTIES = "sonar-project.properties"
 # File types the CFamily analyzer reads. It disregards sonar.tests, so a file
 # of these types in the test set would get no analysis.
@@ -149,12 +150,8 @@ def problems(repo):
     return messages
 
 
-def main(argv=None):
-    argv = sys.argv if argv is None else argv
-    repo = argv[1] if len(argv) > 1 else os.path.dirname(
-        os.path.dirname(os.path.abspath(__file__))
-    )
-    found = problems(repo)
+def main():
+    found = problems(REPO)
     for message in found:
         print(message, file=sys.stderr)
     if found:

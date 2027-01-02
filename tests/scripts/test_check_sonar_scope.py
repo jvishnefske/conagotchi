@@ -76,14 +76,15 @@ def test_roots_match_whole_path_segments():
     assert C.under("anything/at/all", ["."])
 
 
-def test_a_clean_split_passes(tmp_path, capsys):
+def test_a_clean_split_passes(tmp_path, capsys, monkeypatch):
     repo = make_repo(
         tmp_path,
         SPLIT.replace("sonar.sources=", "sonar.sources=sonar-project.properties,"),
         ["lib/a.c", "test/a.c", "test/x/b.h", "test/x/run.py", "test/notes.txt"],
     )
     assert C.problems(repo) == []
-    assert C.main([PROG, repo]) == 0
+    monkeypatch.setattr(C, "REPO", repo)
+    assert C.main() == 0
     assert "exactly once" in capsys.readouterr().out
 
 
@@ -93,11 +94,12 @@ def test_a_file_in_both_sets_is_reported(tmp_path):
     assert "test/data.json: indexed as both main and test code" in found
 
 
-def test_a_file_in_neither_set_is_reported(tmp_path, capsys):
+def test_a_file_in_neither_set_is_reported(tmp_path, capsys, monkeypatch):
     repo = make_repo(tmp_path, SPLIT, ["docs/guide.md"])
     found = C.problems(repo)
     assert "docs/guide.md: in neither set, so SonarCloud never analyses it" in found
-    assert C.main([PROG, repo]) == 1
+    monkeypatch.setattr(C, "REPO", repo)
+    assert C.main() == 1
     assert "break the split" in capsys.readouterr().err
 
 
@@ -129,6 +131,6 @@ def test_submodules_are_left_out(tmp_path):
     assert C.problems(repo) == []
 
 
-def test_default_repo_is_the_one_holding_the_script():
-    # This repository's own configuration must pass.
-    assert C.main([PROG]) == 0
+def test_this_repository_passes():
+    # REPO is the repository holding the script, and its configuration must pass.
+    assert C.problems(C.REPO) == []

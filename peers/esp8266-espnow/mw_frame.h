@@ -82,15 +82,14 @@ inline bool key_is_valid(std::string_view key) {
 }
 
 // Encodes a frame into out[0..cap). Returns its length, or a negative Error.
-inline int encode(uint8_t seq, const char* key, size_t key_len,
-                  const uint8_t* payload, size_t payload_len, uint8_t* out,
+inline int encode(uint8_t seq, std::string_view key, const uint8_t* payload, size_t payload_len, uint8_t* out,
                   size_t cap) {
-  const std::string_view name(key, key_len);
-  if (!key_is_valid(name)) return kBadKey;
+  if (!key_is_valid(key)) return kBadKey;
+  const size_t key_len = key.size();
   const size_t len = kHeaderLen + key_len + payload_len;
   if (len > kMaxFrame) return kTooLong;
   if (len > cap) return kBufferTooSmall;
-  const uint16_t id = short_id(name);
+  const uint16_t id = short_id(key);
   out[0] = 'M';
   out[1] = 'W';
   out[2] = kVersion;
