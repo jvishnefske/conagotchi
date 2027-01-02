@@ -81,9 +81,15 @@ inline bool key_is_valid(std::string_view key) {
   return segment != 0;
 }
 
+// Read-only bytes: std::span's job, but the ESP8266 Arduino core builds C++17.
+struct ByteView {
+  const uint8_t* data = nullptr;
+  size_t size = 0;
+};
+
 // Encodes a frame into out[0..cap). Returns its length, or a negative Error.
-inline int encode(uint8_t seq, std::string_view key, const uint8_t* payload, size_t payload_len, uint8_t* out,
-                  size_t cap) {
+inline int encode(uint8_t seq, std::string_view key, ByteView payload, uint8_t* out, size_t cap) {
+  const size_t payload_len = payload.size;
   if (!key_is_valid(key)) return kBadKey;
   const size_t key_len = key.size();
   const size_t len = kHeaderLen + key_len + payload_len;
@@ -98,7 +104,7 @@ inline int encode(uint8_t seq, std::string_view key, const uint8_t* payload, siz
   out[5] = seq;
   out[6] = static_cast<uint8_t>(key_len);
   for (size_t i = 0; i < key_len; ++i) out[kHeaderLen + i] = static_cast<uint8_t>(key[i]);
-  for (size_t i = 0; i < payload_len; ++i) out[kHeaderLen + key_len + i] = payload[i];
+  for (size_t i = 0; i < payload_len; ++i) out[kHeaderLen + key_len + i] = payload.data[i];
   return static_cast<int>(len);
 }
 

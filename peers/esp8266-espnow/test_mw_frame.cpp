@@ -66,7 +66,7 @@ void golden_frames_match_rust() {
   for (const Golden& g : kGolden) {
     check(mw::short_id(g.key) == g.short_id, "short id");
     std::array<uint8_t, mw::kMaxFrame> out{};
-    const int n = mw::encode(g.seq, g.key, g.payload.data(), g.payload.size(), out.data(),
+    const int n = mw::encode(g.seq, g.key, {g.payload.data(), g.payload.size()}, out.data(),
                              out.size());
     check(n == static_cast<int>(g.frame.size()), "encoded length");
     check(n > 0 && same_bytes(Bytes(out.data(), static_cast<size_t>(n)), g.frame), "encoded bytes");
@@ -122,14 +122,14 @@ void keys_and_limits_follow_middleware() {
   const std::array<uint8_t, mw::kMaxFrame> payload{};
   std::array<uint8_t, mw::kMaxFrame> out{};
   // Key and payload share kMaxFrame - kHeaderLen = 243 bytes.
-  check(mw::encode(0, std::string_view(long_key.data(), mw::kMaxKey), payload.data(), 179, out.data(), out.size()) ==
-            static_cast<int>(mw::kMaxFrame),
+  const std::string_view longest(long_key.data(), mw::kMaxKey);
+  check(mw::encode(0, longest, {payload.data(), 179}, out.data(), out.size()) == static_cast<int>(mw::kMaxFrame),
         "longest key with the largest payload fills a frame");
-  check(mw::encode(0, std::string_view(long_key.data(), mw::kMaxKey), payload.data(), 180, out.data(), out.size()) == mw::kTooLong,
+  check(mw::encode(0, longest, {payload.data(), 180}, out.data(), out.size()) == mw::kTooLong,
         "one payload byte more is too long");
-  check(mw::encode(0, "a", payload.data(), 242, out.data(), out.size()) == static_cast<int>(mw::kMaxFrame),
+  check(mw::encode(0, "a", {payload.data(), 242}, out.data(), out.size()) == static_cast<int>(mw::kMaxFrame),
         "shortest key with the largest payload fills a frame");
-  check(mw::encode(0, "app/hello", payload.data(), 4, out.data(), 10) == mw::kBufferTooSmall,
+  check(mw::encode(0, "app/hello", {payload.data(), 4}, out.data(), 10) == mw::kBufferTooSmall,
         "output buffer too small");
 }
 
