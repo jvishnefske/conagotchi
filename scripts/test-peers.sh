@@ -7,5 +7,5 @@ cd "$(dirname "$0")/.."
 CXX="${CXX:-g++}"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-"$CXX" -std=c++17 -Wall -Wextra -Werror peers/esp8266-espnow/test_mw_frame.cpp -o "$out/test_mw_frame"
+"$CXX" -std=c++20 -Wall -Wextra -Werror peers/esp8266-espnow/test_mw_frame.cpp -o "$out/test_mw_frame"
 "$out/test_mw_frame"
