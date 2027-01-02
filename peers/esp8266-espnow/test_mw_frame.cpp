@@ -113,8 +113,8 @@ static void keys_and_limits_follow_middleware() {
 
 static void dedup_is_per_sender_and_key() {
   mw::SeenTable<2> t;
-  const uint8_t a[6] = {1, 1, 1, 1, 1, 1};
-  const uint8_t b[6] = {2, 2, 2, 2, 2, 2};
+  const mw::Mac a = {1, 1, 1, 1, 1, 1};
+  const mw::Mac b = {2, 2, 2, 2, 2, 2};
   CHECK(t.observe(a, "app/x", 5, 0));
   CHECK(!t.observe(a, "app/x", 5, 0));  // repeat
   CHECK(t.observe(b, "app/x", 5, 0));   // other sender, same seq

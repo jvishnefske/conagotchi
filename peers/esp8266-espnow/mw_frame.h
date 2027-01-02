@@ -14,6 +14,7 @@
 // implementation.
 #pragma once
 
+#include <array>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -23,6 +24,9 @@ constexpr size_t kHeaderLen = 7;
 constexpr size_t kMaxFrame = 250;
 constexpr size_t kMaxKey = 64;
 constexpr uint8_t kVersion = 1;
+
+// A sender's 6-byte MAC address.
+using Mac = std::array<uint8_t, 6>;
 
 enum Error : int {
   kOk = 0,
@@ -137,7 +141,7 @@ template <size_t N>
 class SeenTable {
  public:
   // Records seq from mac on key; returns true if the message is fresh.
-  bool observe(const uint8_t mac[6], const char* key, size_t key_len, uint8_t seq) {
+  bool observe(const Mac& mac, const char* key, size_t key_len, uint8_t seq) {
     const uint32_t hash = fnv1a32(reinterpret_cast<const uint8_t*>(key), key_len);
     ++clock_;
     size_t slot = N;
@@ -160,17 +164,14 @@ class SeenTable {
     hash_[slot] = hash;
     seq_[slot] = seq;
     stamp_[slot] = clock_;
-    for (size_t b = 0; b < 6; ++b) mac_[slot][b] = mac[b];
+    mac_[slot] = mac;
     return fresh;
   }
 
  private:
-  bool same_mac(size_t i, const uint8_t mac[6]) const {
-    for (size_t b = 0; b < 6; ++b) if (mac_[i][b] != mac[b]) return false;
-    return true;
-  }
+  bool same_mac(size_t i, const Mac& mac) const { return mac_[i] == mac; }
   bool used_[N == 0 ? 1 : N] = {};
-  uint8_t mac_[N == 0 ? 1 : N][6] = {};
+  Mac mac_[N == 0 ? 1 : N] = {};
   uint32_t hash_[N == 0 ? 1 : N] = {};
   uint8_t seq_[N == 0 ? 1 : N] = {};
   uint32_t stamp_[N == 0 ? 1 : N] = {};
