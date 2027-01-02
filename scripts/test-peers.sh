@@ -7,5 +7,9 @@ cd "$(dirname "$0")/.."
 CXX="${CXX:-g++}"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-"$CXX" -std=c++17 -Wall -Wextra -Werror peers/esp8266-espnow/test_mw_frame.cpp -o "$out/test_mw_frame"
+# The sketch's compiler (the ESP8266 Arduino core) builds C++17: the header
+# must compile there too, template included.
+printf '#include "mw_frame.h"\ntemplate class mw::SeenTable<16>;\n' |
+  "$CXX" -std=c++17 -Wall -Wextra -Werror -fsyntax-only -I peers/esp8266-espnow -x c++ -
+"$CXX" -std=c++20 -Wall -Wextra -Werror peers/esp8266-espnow/test_mw_frame.cpp -o "$out/test_mw_frame"
 "$out/test_mw_frame"

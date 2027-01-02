@@ -11,12 +11,13 @@
 //
 // Pure functions only (no Arduino headers), so the host test in
 // test_mw_frame.cpp checks them against golden frames produced by the Rust
-// implementation.
+// implementation. C++17, like the ESP8266 Arduino core's compiler.
 #pragma once
 
 #include <array>
 #include <stddef.h>
 #include <stdint.h>
+#include <string_view>
 
 namespace mw {
 
@@ -28,47 +29,48 @@ constexpr uint8_t kVersion = 1;
 // A sender's 6-byte MAC address.
 using Mac = std::array<uint8_t, 6>;
 
-enum Error : int {
-  kOk = 0,
-  kTooShort = -1,
-  kBadMagic = -2,
-  kBadVersion = -3,
-  kBadKeyLength = -4,
-  kBadKey = -5,
-  kIdMismatch = -6,
-  kTooLong = -7,
-  kBufferTooSmall = -8,
-};
+// What encode and decode return besides a length: kOk or a negative error.
+// Plain int constants (not an enum), because encode returns either a frame
+// length or one of the errors.
+constexpr int kOk = 0;
+constexpr int kTooShort = -1;
+constexpr int kBadMagic = -2;
+constexpr int kBadVersion = -3;
+constexpr int kBadKeyLength = -4;
+constexpr int kBadKey = -5;
+constexpr int kIdMismatch = -6;
+constexpr int kTooLong = -7;
+constexpr int kBufferTooSmall = -8;
 
-inline uint64_t fnv1a64(const uint8_t* bytes, size_t len) {
+// FNV-1a over the key's bytes (as unsigned bytes).
+inline uint64_t fnv1a64(std::string_view bytes) {
   uint64_t hash = 0xcbf29ce484222325ULL;
-  for (size_t i = 0; i < len; ++i) {
-    hash ^= bytes[i];
+  for (const char c : bytes) {
+    hash ^= static_cast<uint8_t>(c);
     hash *= 0x00000100000001b3ULL;
   }
   return hash;
 }
 
-inline uint32_t fnv1a32(const uint8_t* bytes, size_t len) {
+inline uint32_t fnv1a32(std::string_view bytes) {
   uint32_t hash = 0x811c9dc5u;
-  for (size_t i = 0; i < len; ++i) {
-    hash ^= bytes[i];
+  for (const char c : bytes) {
+    hash ^= static_cast<uint8_t>(c);
     hash *= 0x01000193u;
   }
   return hash;
 }
 
-inline uint16_t short_id(const char* key, size_t len) {
-  const uint64_t h = fnv1a64(reinterpret_cast<const uint8_t*>(key), len);
+inline uint16_t short_id(std::string_view key) {
+  const uint64_t h = fnv1a64(key);
   return static_cast<uint16_t>(h ^ (h >> 16) ^ (h >> 32) ^ (h >> 48));
 }
 
-// True if key[0..len) is a valid middleware key no longer than kMaxKey.
-inline bool key_is_valid(const char* key, size_t len) {
-  if (len == 0 || len > kMaxKey) return false;
+// True if key is a valid middleware key no longer than kMaxKey.
+inline bool key_is_valid(std::string_view key) {
+  if (key.empty() || key.size() > kMaxKey) return false;
   size_t segment = 0;
-  for (size_t i = 0; i < len; ++i) {
-    const char c = key[i];
+  for (const char c : key) {
     if (c == '/') {
       if (segment == 0) return false;
       segment = 0;
@@ -82,15 +84,21 @@ inline bool key_is_valid(const char* key, size_t len) {
   return segment != 0;
 }
 
+// Read-only bytes: std::span's job, but the ESP8266 Arduino core builds C++17.
+struct ByteView {
+  const uint8_t* data = nullptr;
+  size_t size = 0;
+};
+
 // Encodes a frame into out[0..cap). Returns its length, or a negative Error.
-inline int encode(uint8_t seq, const char* key, size_t key_len,
-                  const uint8_t* payload, size_t payload_len, uint8_t* out,
-                  size_t cap) {
-  if (!key_is_valid(key, key_len)) return kBadKey;
+inline int encode(uint8_t seq, std::string_view key, ByteView payload, uint8_t* out, size_t cap) {
+  const size_t payload_len = payload.size;
+  if (!key_is_valid(key)) return kBadKey;
+  const size_t key_len = key.size();
   const size_t len = kHeaderLen + key_len + payload_len;
   if (len > kMaxFrame) return kTooLong;
   if (len > cap) return kBufferTooSmall;
-  const uint16_t id = short_id(key, key_len);
+  const uint16_t id = short_id(key);
   out[0] = 'M';
   out[1] = 'W';
   out[2] = kVersion;
@@ -99,7 +107,7 @@ inline int encode(uint8_t seq, const char* key, size_t key_len,
   out[5] = seq;
   out[6] = static_cast<uint8_t>(key_len);
   for (size_t i = 0; i < key_len; ++i) out[kHeaderLen + i] = static_cast<uint8_t>(key[i]);
-  for (size_t i = 0; i < payload_len; ++i) out[kHeaderLen + key_len + i] = payload[i];
+  for (size_t i = 0; i < payload_len; ++i) out[kHeaderLen + key_len + i] = payload.data[i];
   return static_cast<int>(len);
 }
 
@@ -122,10 +130,11 @@ inline int decode(const uint8_t* buf, size_t len, Frame* out) {
   const size_t key_len = buf[6];
   if (key_len == 0 || key_len > kMaxKey) return kBadKeyLength;
   if (kHeaderLen + key_len > len) return kTooShort;
-  const char* key = reinterpret_cast<const char*>(buf + kHeaderLen);
-  if (!key_is_valid(key, key_len)) return kBadKey;
-  const uint16_t id = static_cast<uint16_t>(buf[3] | (buf[4] << 8));
-  if (id != short_id(key, key_len)) return kIdMismatch;
+  const auto key = reinterpret_cast<const char*>(buf + kHeaderLen);
+  const std::string_view name(key, key_len);
+  if (!key_is_valid(name)) return kBadKey;
+  // Little-endian u16 from bytes 3 and 4.
+  if (const auto id = static_cast<uint16_t>(buf[3] + 256u * buf[4]); id != short_id(name)) return kIdMismatch;
   out->seq = buf[5];
   out->key = key;
   out->key_len = key_len;
@@ -142,7 +151,7 @@ class SeenTable {
  public:
   // Records seq from mac on key; returns true if the message is fresh.
   bool observe(const Mac& mac, const char* key, size_t key_len, uint8_t seq) {
-    const uint32_t hash = fnv1a32(reinterpret_cast<const uint8_t*>(key), key_len);
+    const uint32_t hash = fnv1a32(std::string_view(key, key_len));
     ++clock_;
     size_t slot = N;
     for (size_t i = 0; i < N; ++i) {
@@ -169,12 +178,13 @@ class SeenTable {
   }
 
  private:
+  static constexpr size_t kSlots = N == 0 ? 1 : N;
   bool same_mac(size_t i, const Mac& mac) const { return mac_[i] == mac; }
-  bool used_[N == 0 ? 1 : N] = {};
-  Mac mac_[N == 0 ? 1 : N] = {};
-  uint32_t hash_[N == 0 ? 1 : N] = {};
-  uint8_t seq_[N == 0 ? 1 : N] = {};
-  uint32_t stamp_[N == 0 ? 1 : N] = {};
+  std::array<bool, kSlots> used_{};
+  std::array<Mac, kSlots> mac_{};
+  std::array<uint32_t, kSlots> hash_{};
+  std::array<uint8_t, kSlots> seq_{};
+  std::array<uint32_t, kSlots> stamp_{};
   uint32_t clock_ = 0;
 };
 

@@ -83,7 +83,7 @@ bool publish(const char* key, const uint8_t* payload, size_t len) {
   // The sequence advances before sending, as middleware requires, so a failed
   // send never makes the next message look like a repeat.
   const uint8_t seq = tx_seq++;
-  const int n = mw::encode(seq, key, strlen(key), payload, len, frame, sizeof frame);
+  const int n = mw::encode(seq, key, {payload, len}, frame, sizeof frame);
   if (n < 0) return false;
   const bool ok = esp_now_send(kBroadcast, frame, n) == 0;
   if (ok) ++tx_ok; else ++tx_fail;

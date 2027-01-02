@@ -91,7 +91,7 @@ jobs:
         run: cargo clippy -p badgectl --all-targets --features zenoh --locked -- -D warnings
 
   # Line coverage of the host workspace (both feature sets the host job tests), of the
-  # ESP8266 peer's frame header (its golden-frame host test) and of the Python scripts
+  # ESP8266 peer's frame header and its golden-frame host test and of the Python scripts
   # (tests/scripts), for SonarCloud.
   coverage:
     runs-on: ubuntu-24.04
@@ -119,9 +119,9 @@ jobs:
           echo "::notice title=Rust line coverage::$(grep '^TOTAL' rust-coverage.txt)"
       - name: Peer frame coverage
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror --coverage -O0 peers/esp8266-espnow/test_mw_frame.cpp -o test_mw_frame
+          g++ -std=c++20 -Wall -Wextra -Werror --coverage -O0 peers/esp8266-espnow/test_mw_frame.cpp -o test_mw_frame
           ./test_mw_frame
-          gcovr --root . --filter 'peers/esp8266-espnow/mw_frame\.h' --sonarqube coverage-peers.xml --print-summary | tee peers-coverage.txt
+          gcovr --root . --filter 'peers/esp8266-espnow/(mw_frame\.h|test_mw_frame\.cpp)' --sonarqube coverage-peers.xml --print-summary | tee peers-coverage.txt
           echo "::notice title=Peer line coverage::$(grep '^lines' peers-coverage.txt)"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -133,6 +133,8 @@ jobs:
           python -m pytest tests/scripts -p no:cacheprovider --cov --cov-config=tests/scripts/coveragerc \
             --cov-report=xml:coverage-python.xml --cov-report=term | tee python-coverage.txt
           echo "::notice title=Python line coverage::$(grep '^TOTAL' python-coverage.txt)"
+      - name: SonarCloud scope split (every tracked file in exactly one set; C/C++ as sources)
+        run: python3 scripts/check-sonar-scope.py
       - name: Upload coverage reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
