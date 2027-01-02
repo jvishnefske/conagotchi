@@ -65,7 +65,7 @@ constexpr auto kGolden = std::to_array<Golden>({
 void golden_frames_match_rust() {
   for (const Golden& g : kGolden) {
     const size_t key_len = g.key.size();
-    check(mw::short_id(g.key.data(), key_len) == g.short_id, "short id");
+    check(mw::short_id(g.key) == g.short_id, "short id");
     std::array<uint8_t, mw::kMaxFrame> out{};
     const int n = mw::encode(g.seq, g.key.data(), key_len, g.payload.data(), g.payload.size(), out.data(),
                              out.size());
@@ -111,15 +111,15 @@ void malformed_frames_are_rejected() {
 
 void keys_and_limits_follow_middleware() {
   for (std::string_view good : {"a", "app/hello", "app/x_y-1.z"}) {
-    check(mw::key_is_valid(good.data(), good.size()), good);
+    check(mw::key_is_valid(good), good);
   }
   for (std::string_view bad : {"", "/a", "a/", "a//b", "a b", "a/*"}) {
-    check(!mw::key_is_valid(bad.data(), bad.size()), bad);
+    check(!mw::key_is_valid(bad), bad);
   }
   std::array<char, mw::kMaxKey + 1> long_key{};
   long_key.fill('k');
-  check(mw::key_is_valid(long_key.data(), mw::kMaxKey), "longest key");
-  check(!mw::key_is_valid(long_key.data(), mw::kMaxKey + 1), "key one too long");
+  check(mw::key_is_valid(std::string_view(long_key.data(), mw::kMaxKey)), "longest key");
+  check(!mw::key_is_valid(std::string_view(long_key.data(), long_key.size())), "key one too long");
   const std::array<uint8_t, mw::kMaxFrame> payload{};
   std::array<uint8_t, mw::kMaxFrame> out{};
   // Key and payload share kMaxFrame - kHeaderLen = 243 bytes.
