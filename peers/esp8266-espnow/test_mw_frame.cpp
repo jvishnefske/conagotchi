@@ -135,14 +135,14 @@ void keys_and_limits_follow_middleware() {
 
 void dedup_is_per_sender_and_key() {
   mw::SeenTable<2> t;
-  constexpr std::array<uint8_t, 6> a{1, 1, 1, 1, 1, 1};
-  constexpr std::array<uint8_t, 6> b{2, 2, 2, 2, 2, 2};
-  check(t.observe(a.data(), "app/x", 5, 0), "first message");
-  check(!t.observe(a.data(), "app/x", 5, 0), "repeat");
-  check(t.observe(b.data(), "app/x", 5, 0), "other sender, same seq");
-  check(t.observe(a.data(), "app/x", 5, 1), "next seq");
-  check(t.observe(a.data(), "app/y", 5, 1), "evicts the least recent (b)");
-  check(t.observe(b.data(), "app/x", 5, 0), "b forgotten: looks fresh again");
+  constexpr mw::Mac a{1, 1, 1, 1, 1, 1};
+  constexpr mw::Mac b{2, 2, 2, 2, 2, 2};
+  check(t.observe(a, "app/x", 5, 0), "first message");
+  check(!t.observe(a, "app/x", 5, 0), "repeat");
+  check(t.observe(b, "app/x", 5, 0), "other sender, same seq");
+  check(t.observe(a, "app/x", 5, 1), "next seq");
+  check(t.observe(a, "app/y", 5, 1), "evicts the least recent (b)");
+  check(t.observe(b, "app/x", 5, 0), "b forgotten: looks fresh again");
 }
 
 }  // namespace

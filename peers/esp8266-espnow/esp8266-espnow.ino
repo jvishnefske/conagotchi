@@ -39,7 +39,7 @@ uint8_t kBroadcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 // Frames received in the Wi-Fi callback, consumed in loop(). Single producer
 // (callback), single consumer (loop); a full queue drops the frame.
 struct Rx {
-  uint8_t mac[6];
+  mw::Mac mac;
   uint8_t len;
   uint8_t data[mw::kMaxFrame];
 };
@@ -64,7 +64,7 @@ void on_recv(uint8_t* mac, uint8_t* data, uint8_t len) {
     return;
   }
   Rx& slot = queue[head];
-  memcpy(slot.mac, mac, 6);
+  memcpy(slot.mac.data(), mac, slot.mac.size());
   memcpy(slot.data, data, len);
   slot.len = len;
   head = next;
@@ -91,7 +91,7 @@ bool publish(const char* key, const uint8_t* payload, size_t len) {
 }
 
 void handle(const Rx& rx) {
-  if (memcmp(rx.mac, own_mac, 6) == 0) return;
+  if (memcmp(rx.mac.data(), own_mac, rx.mac.size()) == 0) return;
   mw::Frame f{};
   const int err = mw::decode(rx.data, rx.len, &f);
   if (err == mw::kBadMagic) { ++rx_foreign; return; }
@@ -99,7 +99,7 @@ void handle(const Rx& rx) {
   if (!seen.observe(rx.mac, f.key, f.key_len, f.seq)) { ++rx_dup; return; }
   ++rx_frames;
   Serial.print("rx ");
-  print_mac(rx.mac);
+  print_mac(rx.mac.data());
   Serial.print(' ');
   Serial.write(reinterpret_cast<const uint8_t*>(f.key), f.key_len);
   Serial.printf(" seq=%u len=%u payload=", f.seq, static_cast<unsigned>(f.payload_len));
