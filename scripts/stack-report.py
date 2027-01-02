@@ -205,7 +205,10 @@ def main():
     try:
         names, frames, refs = parse(args.elf, args.objdump, args.disasm)
     except ValueError as e:
-        ap.error(str(e))
+        # what ap.error() does (usage, message, exit status 2), spelled out so every path below has the names
+        ap.print_usage(sys.stderr)
+        print(f"{ap.prog}: error: {e}", file=sys.stderr)
+        raise SystemExit(2) from e
     roots = [a for a, n in names.items() if is_poll(n)]
     for sub in args.root:
         roots += [a for a, n in names.items() if sub in n and a not in roots]
