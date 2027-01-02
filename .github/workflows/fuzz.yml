@@ -10,7 +10,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 4 * * *'
+    - cron: '27 4 * * *'
   workflow_dispatch:
     inputs:
       seconds:
